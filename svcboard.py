@@ -130,6 +130,14 @@ rk_ctl = threading.Lock()
 RK = {"state": "idle", "mode": None, "started": None, "started_ts": None,
       "ended": None, "rc": None, "result": None, "summary": [], "error": ""}
 
+# Разблокировка БД (ssh-lab\unlock_dbs.py): снятие блоков в
+# visordb_control.maintenance/userLockout и admin.sbmLock. Быстро (~3 с),
+# выполняется синхронно; взаимоисключается с автотестами/DR/E2E/ТК-РКВ-007.
+UNLOCK_TEST = os.path.join(SSH_LAB, "unlock_dbs.py")
+UNLOCK_TIMEOUT = 120               # сек, скрипт занимает ~3 с
+unlock_ctl = threading.Lock()
+UNLOCK = {"state": "idle"}
+
 # ================= Нагрузочный стенд (load-stands) =================
 # YCSB живёт на 10.228.147.51 и шлёт в .61:27017 (direct) или
 # .62:27018 (proxy). С ПК хосты стенда достижимы только через ноут lab,
@@ -1009,6 +1017,8 @@ def start_tests():
             return {"ok": False, "error": "идёт E2E ТК-СКЗ-001"}
         if RK["state"] == "running":
             return {"ok": False, "error": "идёт ТК-РКВ-007"}
+        if UNLOCK["state"] == "running":
+            return {"ok": False, "error": "идёт разблокировка БД"}
         TESTS.update({"state": "running", "started": time.strftime("%H:%M:%S"),
                       "started_ts": time.time(), "ended": None, "rc": None,
                       "pytest_rc": None, "summary": [], "tail": "",
@@ -1170,6 +1180,8 @@ def start_dr(mode, backup):
             return {"ok": False, "error": "идёт E2E ТК-СКЗ-001"}
         if RK["state"] == "running":
             return {"ok": False, "error": "идёт ТК-РКВ-007"}
+        if UNLOCK["state"] == "running":
+            return {"ok": False, "error": "идёт разблокировка БД"}
         if TESTS["state"] == "running":
             return {"ok": False, "error": "идут автотесты — дождитесь их конца"}
         DR.update({"state": "running", "mode": mode, "backup": backup,
@@ -1280,6 +1292,8 @@ def start_e2e():
             return {"ok": False, "error": "идёт dr_easy (сценарий кластера)"}
         if RK["state"] == "running":
             return {"ok": False, "error": "идёт ТК-РКВ-007"}
+        if UNLOCK["state"] == "running":
+            return {"ok": False, "error": "идёт разблокировка БД"}
         E2E.update({"state": "running", "started": time.strftime("%H:%M:%S"),
                     "started_ts": time.time(), "ended": None, "rc": None,
                     "result": None, "summary": [], "error": ""})
@@ -1383,6 +1397,8 @@ def start_rk(mode, backup):
             return {"ok": False, "error": "mode должен быть fresh или restore"}
         if RK["state"] == "running":
             return {"ok": False, "error": "ТК-РКВ-007 уже выполняется"}
+        if UNLOCK["state"] == "running":
+            return {"ok": False, "error": "идёт разблокировка БД"}
         if TESTS["state"] == "running":
             return {"ok": False, "error": "идут автотесты dev-02"}
         if DR["state"] == "running":
@@ -1432,6 +1448,46 @@ def rk_worker():
         RK["state"] = "done"
         log("ТК-РКВ-007 done: rc=%s result=%s error=%s"
             % (RK.get("rc"), RK.get("result"), RK.get("error") or "-"))
+
+
+def run_unlock(dry):
+    """Снятие блокировок БД (unlock_dbs.py). Синхронно: скрипт быстрый
+    (~3 с), результат возвращается сразу в ответе POST."""
+    with unlock_ctl:
+        if not os.path.exists(UNLOCK_TEST):
+            return {"ok": False, "error": "unlock_dbs.py не найден: %s"
+                    % UNLOCK_TEST}
+        if UNLOCK["state"] == "running":
+            return {"ok": False, "error": "разблокировка уже выполняется"}
+        if TESTS["state"] == "running":
+            return {"ok": False, "error": "идут автотесты dev-02"}
+        if DR["state"] == "running":
+            return {"ok": False, "error": "идёт dr_easy (сценарий кластера)"}
+        if E2E["state"] == "running":
+            return {"ok": False, "error": "идёт E2E ТК-СКЗ-001"}
+        if RK["state"] == "running":
+            return {"ok": False, "error": "идёт ТК-РКВ-007"}
+        UNLOCK["state"] = "running"
+    try:
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        cmd = [PYTHON, UNLOCK_TEST]
+        if dry:
+            cmd.append("--dry-run")
+        r = subprocess.run(cmd, cwd=SSH_LAB, capture_output=True,
+                           encoding="utf-8", errors="replace", env=env,
+                           timeout=UNLOCK_TIMEOUT)
+        out = (r.stdout or "") + (r.stderr or "")
+        log("Разблокировка БД: dry=%s rc=%s" % (dry, r.returncode))
+        return {"ok": True, "rc": r.returncode, "dry": dry, "output": out}
+    except subprocess.TimeoutExpired:
+        log("Разблокировка БД: timeout %ds" % UNLOCK_TIMEOUT)
+        return {"ok": False, "error": "таймаут %d с" % UNLOCK_TIMEOUT}
+    except Exception as e:
+        log("Разблокировка БД FAIL: %r" % e)
+        return {"ok": False, "error": repr(e)}
+    finally:
+        UNLOCK["state"] = "idle"
 
 
 HISTORY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -1656,7 +1712,7 @@ button.tbtn:disabled{opacity:.55;cursor:default}
 #tstate.warn{color:#f5a623}
 #tstate.bad{color:#ff9ea3}
 #tsum{display:none;margin:0 0 16px;padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px;font-size:12px;color:#9fb0d0;white-space:pre-wrap;overflow-x:auto;font-family:ui-monospace,Consolas,monospace}
-#drout,#e2eout,#rkout{display:none;margin:0 0 16px;padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px;font-size:12px;color:#9fb0d0;white-space:pre-wrap;overflow-x:auto;max-height:420px;overflow-y:auto;font-family:ui-monospace,Consolas,monospace}
+#drout,#e2eout,#rkout,#unlockout{display:none;margin:0 0 16px;padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px;font-size:12px;color:#9fb0d0;white-space:pre-wrap;overflow-x:auto;max-height:420px;overflow-y:auto;font-family:ui-monospace,Consolas,monospace}
 .drlabel{color:var(--dim);font-size:12.5px}
 #drbak{background:#1a2136;color:var(--tx);border:1px solid #35405e;border-radius:8px;padding:5px 10px;font-size:12.5px;width:210px;font-family:ui-monospace,Consolas,monospace}
 #drbak:disabled{opacity:.5}
@@ -1822,6 +1878,8 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
 <pre id="e2eout"></pre>
 <div class="tbox tbox-bottom" id="rkbox"><span class="drlabel">ТК-РКВ-007 (удаление/восстановление):</span><button id="rkb0" class="dbtn" onclick="startRk('fresh')">⚠ fresh — новый кластер</button><button id="rkb1" class="dbtn" onclick="startRk('restore')">♻ restore — инкрементальный бэкап</button><input id="rkbak" value="" spellcheck="false" title="Имя бэкапа (пусто = последний incremental)"><span id="rkstate"></span></div>
 <pre id="rkout"></pre>
+<div class="tbox tbox-bottom" id="unlockbox"><span class="drlabel">Разблокировка БД:</span><button id="unlockb0" class="dbtn" onclick="unlockRun(true)">🔍 показать блоки</button><button id="unlockb1" class="dbtn" onclick="unlockRun(false)">🔓 снять блоки</button><span id="unlockstate"></span></div>
+<pre id="unlockout"></pre>
 <div class="hist">
   <div class="hhead"><span>Результаты прогонов</span><span class="hstart" id="runsn"></span></div>
   <div class="runs" id="runs"><span class="empty">загрузка…</span></div>
@@ -1922,6 +1980,9 @@ function render(data){
   const rbs=document.getElementById('rkbox'),rou=document.getElementById('rkout');
   if(rbs)rbs.style.display=av.rk?'':'none';
   if(rou&&!av.rk)rou.style.display='none';
+  const ubs=document.getElementById('unlockbox'),uou=document.getElementById('unlockout');
+  if(ubs)ubs.style.display=av.unlock?'':'none';
+  if(uou&&!av.unlock)uou.style.display='none';
   renderHistory(data.history);
   const hb=document.getElementById('tabfail');
   if(hb){
@@ -2454,6 +2515,25 @@ async function startRk(mode){
   }catch(e){banner('✗ Ошибка запроса: '+e,'bad');}
   load();
 }
+async function unlockRun(dry){
+  if(!dry && !confirm('Снять ВСЕ блокировки БД на rs0?\n\nvisordb_control.maintenance / userLockout, admin.sbmLock.\nБлоки от integrity-проверки возвращаются при следующем скане,\nесли нарушения не устранены.\n\nКлик = согласие.'))return;
+  const o=document.getElementById('unlockout'),s=document.getElementById('unlockstate');
+  o.textContent='выполняется...';o.style.display='block';
+  s.className='';s.textContent=dry?'просмотр...':'снятие...';
+  try{
+    const r=await fetch('/api/unlock',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({dry:dry})});
+    const d=await r.json();
+    if(!d.ok){banner('✗ '+(d.error||''),'bad');s.textContent='';o.style.display='none';}
+    else{
+      o.textContent=d.output;
+      s.className=d.rc?'bad':'ok';
+      s.textContent=dry?'найдено (просмотр)':'снято, rc='+d.rc;
+      banner(dry?'Блоки показаны ниже.':'Блоки сняты.','info');
+    }
+  }catch(e){banner('✗ Ошибка запроса: '+e,'bad');s.textContent='';o.style.display='none';}
+  load();
+}
 render({nodes:NODES.map(n=>({label:n.label,ok:true,
   units:Object.fromEntries(n.units.map(u=>[u,'?']))}))});
 load();
@@ -2518,7 +2598,8 @@ class Handler(BaseHTTPRequestHandler):
                 payload["avail"] = {"tests": os.path.exists(RUNNER),
                                     "dr": os.path.exists(DR_EASY),
                                     "e2e": os.path.exists(E2E_TEST),
-                                    "rk": os.path.exists(RK_TEST)}
+                                    "rk": os.path.exists(RK_TEST),
+                                    "unlock": os.path.exists(UNLOCK_TEST)}
                 payload["history"] = history_payload()
                 payload["hist_n"] = len(TESTS_HIST)
                 payload["hist_fail"] = tests_hist_fail_count()
@@ -2567,7 +2648,7 @@ class Handler(BaseHTTPRequestHandler):
             _deny(self)
             return
         if self.path not in ("/api/svc", "/api/tests", "/api/dr", "/api/ls",
-                             "/api/e2e", "/api/rk"):
+                             "/api/e2e", "/api/rk", "/api/unlock"):
             self._send(404, "text/plain", "not found")
             return
         try:
@@ -2582,6 +2663,8 @@ class Handler(BaseHTTPRequestHandler):
                 res = start_e2e()
             elif self.path == "/api/rk":
                 res = start_rk(req.get("mode", ""), req.get("backup", ""))
+            elif self.path == "/api/unlock":
+                res = run_unlock(bool(req.get("dry")))
             elif self.path == "/api/ls":
                 act = req.get("action", "")
                 if act == "stop":
