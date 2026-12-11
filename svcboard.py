@@ -79,7 +79,7 @@ else:
     PYTHON = r"C:\Users\User\miniconda3\python.exe"
     SSH_LAB = r"C:\Users\User\Documents\Default Project\ssh-lab"
 RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_tests.py")
-RUNNER_LOG = os.path.join(SSH_LAB, "runbook-log.txt")
+RUNNER_LOG = os.path.join(os.path.dirname(RUNNER), "runbook-log.txt")
 RUNNER_OUT = os.path.join(SSH_LAB, "tests-runner.out")
 TEST_LPORT = 2222          # same convention as the /tests slash command
 TEST_DEV02 = "10.228.147.28"
