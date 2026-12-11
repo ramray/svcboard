@@ -1845,7 +1845,46 @@ button.danger:hover{background:#3a2026}
 #lsState.bad{color:#ff9ea3}
 #lsout{display:none;margin:10px 0 0;padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px;font-size:12px;color:#9fb0d0;white-space:pre-wrap;overflow-x:auto;max-height:340px;overflow-y:auto;font-family:ui-monospace,Consolas,monospace}
 footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-items:center}
+.desktop-only{display:none}
 .mobile-only{display:none}
+.service-status{display:inline}
+.load-details.is-collapsed{display:none}
+.load-more,.svc-more{display:inline-flex;align-items:center}
+.svc .btns,.svc .desktop-status{display:none}
+@media (min-width:601px){
+  :root{--bg:#0a1520;--card:#112130;--line:#30485c;--dim:#adc0d2}
+  body{max-width:1800px;margin:auto}
+  .desktop-only{display:block}
+  .top{padding-bottom:12px;border-bottom:1px solid var(--line)}
+  .top h1{font-size:25px;letter-spacing:0;text-transform:none;color:var(--tx)}
+  .top .primsum{display:none}
+  button.tab.on,.board-filter[aria-pressed=true]{border-color:#22d3ee;color:#baf6ff;background:#123441}
+  .board-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:18px}
+  .summary-tile{background:var(--card);border:1px solid var(--line);border-left:3px solid #22d3ee;
+    border-radius:10px;padding:12px 16px;color:var(--dim)}
+  .summary-tile strong{display:block;color:var(--tx);font-size:24px}
+  .summary-tile.alert{border-left-color:#ff777d}
+  .summary-tile.alert strong{color:#ff9ea3}
+  .board-tools{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+  .board-tools h2,.pane-heading{margin:0 0 8px;font-size:22px}
+  #grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #grid .board-filtered{display:none}
+  #lgrid{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:16px}
+  .card{min-width:0}
+  .node{font-size:17px;letter-spacing:0;color:var(--tx)}
+  .svc-more{margin-left:4px}
+  .mobile-run:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:12px;
+    color:#ffd45e;background:#3a2a10;border:1px solid #7a5a1a;border-radius:8px;padding:8px 14px;margin-bottom:16px}
+  .test-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  .test-layout section,.load-controls{min-width:0;padding:14px;background:var(--card);
+    border:1px solid var(--line);border-radius:12px}
+  .test-layout h2{margin:0 0 12px;font-size:18px}
+  .test-layout .drlabel{flex-basis:100%}
+  .load-controls .lsbox{margin:0;padding:0;border:0}
+}
+@media (601px <= width <= 1050px){#lgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:780px){.test-layout{grid-template-columns:1fr}}
+.node-problem{border-color:#a27125}
 @media (max-width:600px){
   .top,.tl{gap:8px}
   .tl,#tabs{width:100%}
@@ -1880,14 +1919,14 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
 <body>
 <div class="top">
 <div class="tl">
-<h1>Статус сервисов</h1>
+<h1>Svcboard</h1>
 <nav id="tabs">
 <button class="tab on" id="tab-board" onclick="setTab('board')">Доска</button>
 <button class="tab" id="tab-tests" onclick="setTab('tests')">Тесты<span id="tabfail"></span></button>
 <button class="tab" id="tab-load" onclick="setTab('load')">Нагрузка</button>
 </nav>
 </div>
-<span id="primsum" class="primsum"></span>
+<span id="status-freshness" class="desktop-only">Загрузка статуса…</span>
 </div>
 <div id="mobile-summary" class="mobile-only mobile-summary">Загрузка статуса…</div>
 <div id="mobile-run" class="mobile-only mobile-run" hidden>
@@ -1902,6 +1941,17 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
   </form>
 </dialog>
 <div id="pane-board">
+<div class="desktop-only">
+  <div class="board-summary">
+    <div class="summary-tile">Mongo Primary<strong id="summary-primary">—</strong></div>
+    <div class="summary-tile">Сбои сервисов<strong id="summary-failed">—</strong></div>
+    <div class="summary-tile">Нет связи<strong id="summary-offline">—</strong></div>
+  </div>
+  <div class="board-tools"><h2>Узлы</h2><div>
+    <button class="board-filter" type="button" aria-pressed="true" onclick="filterBoard(false)">Все узлы</button>
+    <button class="board-filter" type="button" aria-pressed="false" onclick="filterBoard(true)">С проблемами</button>
+  </div></div>
+</div>
 <div class="grid" id="grid"></div>
 <div class="hist">
   <div class="hhead"><span>История статусов</span><span class="hstart" id="hstart"></span></div>
@@ -1912,26 +1962,28 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
 </div>
 </div>
 <div id="pane-tests" style="display:none">
+<div class="test-layout"><section><h2 class="desktop-only">Автотесты</h2>
 <div class="tbox tbox-top" id="testsbox"><button id="tbtn" class="tbtn" onclick="startTests()">▶ Автотесты dev-02 (~8 мин)</button><span id="tstate"></span></div>
 <pre id="tsum"></pre>
+<div class="hist">
+  <div class="hhead"><span>Результаты прогонов</span><span class="hstart" id="runsn"></span></div>
+  <div class="runs" id="runs"><span class="empty">загрузка…</span></div>
+</div>
+</section><section><h2 class="desktop-only">Сценарии восстановления</h2>
 <div class="tbox tbox-bottom" id="drbox"><span class="drlabel">DR-сценарий (dr_easy):</span><button id="drb0" class="dbtn" onclick="startDr('fresh')">⚠ fresh — новый кластер</button><button id="drb1" class="dbtn" onclick="startDr('restore')">♻ restore — с восстановлением</button><input id="drbak" value="2026-10-03T22:19:33Z" spellcheck="false" title="Имя бэкапа (для restore)"><span id="drstate"></span></div>
 <pre id="drout"></pre>
 <div class="tbox tbox-bottom" id="e2ebox"><span class="drlabel">ТК-СКЗ-001 (сквозной):</span><button id="e2ebtn" class="dbtn" onclick="startE2e()">▶ E2E бэкап→инцидент→восстановление</button><span id="e2estate"></span></div>
 <pre id="e2eout"></pre>
 <div class="tbox tbox-bottom" id="rkbox"><span class="drlabel">ТК-РКВ-007 (удаление/восстановление):</span><button id="rkb0" class="dbtn" onclick="startRk('fresh')">⚠ fresh — новый кластер</button><button id="rkb1" class="dbtn" onclick="startRk('restore')">♻ restore — инкрементальный бэкап</button><input id="rkbak" value="" spellcheck="false" title="Имя бэкапа (пусто = последний incremental)"><span id="rkstate"></span></div>
 <pre id="rkout"></pre>
+<h2 class="desktop-only">Обслуживание БД</h2>
 <div class="tbox tbox-bottom" id="unlockbox"><span class="drlabel">Разблокировка БД:</span><button id="unlockb0" class="dbtn" onclick="unlockRun(true)">🔍 показать блоки</button><button id="unlockb1" class="dbtn" onclick="unlockRun(false)">🔓 снять блоки</button><span id="unlockstate"></span></div>
 <pre id="unlockout"></pre>
-<div class="hist">
-  <div class="hhead"><span>Результаты прогонов</span><span class="hstart" id="runsn"></span></div>
-  <div class="runs" id="runs"><span class="empty">загрузка…</span></div>
-</div>
-</div>
+</section></div></div>
 <div id="pane-load" style="display:none">
-<div class="grid" id="lgrid"></div>
-<div class="lnote" id="lnote">откройте вкладку — метрики опросятся автоматически</div>
-
-<div class="tbox tbox-top lsbox" id="lsbox" style="margin-top:16px">
+<h2 class="desktop-only pane-heading">Нагрузочные стенды</h2>
+<div class="load-controls">
+<div class="tbox tbox-top lsbox" id="lsbox">
   <span class="drlabel">Нагрузочный стенд (YCSB → .51):</span>
   <span id="lsStatus" class="lsstat">проверка…</span>
 </div>
@@ -1958,6 +2010,9 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
 </div>
 <pre id="lsout"></pre>
 </div>
+<div class="grid" id="lgrid"></div>
+<div class="lnote" id="lnote">откройте вкладку — метрики опросятся автоматически</div>
+</div>
 <footer><span id="ts">загрузка…</span><button onclick="load()">Обновить</button><span id="lan">__LAN__</span></footer>
 <script>
 const NODES = __NODES_JSON__;
@@ -1970,16 +2025,27 @@ function dotClass(s){
 }
 function banner(msg,kind){const b=document.getElementById('banner');b.textContent=msg||'';b.className=msg?(kind||''):'';}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-const mobileLayout=matchMedia('(max-width:600px)');
+let problemsOnly=false;
+function filterBoard(enabled){
+  problemsOnly=enabled;
+  document.querySelectorAll('.board-filter').forEach((button,index)=>{
+    button.setAttribute('aria-pressed',String(index===Number(enabled)));
+  });
+  applyBoardFilter();
+}
+function applyBoardFilter(){
+  document.querySelectorAll('#grid .card').forEach(card=>{
+    card.classList.toggle('board-filtered',problemsOnly&&!card.classList.contains('node-problem'));
+  });
+}
 const expandedLoadHosts=new Set();
 const serviceLabels={active:'Работает',failed:'Ошибка',inactive:'Остановлен',
   activating:'Запускается',deactivating:'Останавливается',reloading:'Перезагружается',unknown:'Нет данных','?':'Нет данных'};
 function serviceStatus(st){
-  return '<span class="st desktop-status">'+(st==='active'?'':esc(st))+'</span>'
-    +'<span class="st mobile-only '+(st==='active'?'mobile-active':'')+'">'+esc(serviceLabels[st]||st)+'</span>';
+  return '<span class="st service-status '+(st==='active'?'mobile-active':'')+'">'+esc(serviceLabels[st]||st)+'</span>';
 }
 function moreActions(unit){
-  return '<button type="button" class="mobile-only svc-more" aria-label="Действия: '+esc(unit)+'">⋯</button>';
+  return '<button type="button" class="svc-more" aria-label="Действия: '+esc(unit)+'">⋯</button>';
 }
 function connectServiceMenus(card,node){
   card.querySelectorAll('.svc-more').forEach(trigger=>{
@@ -2027,10 +2093,10 @@ function render(data){
     const n=data.nodes.find(x=>x.label===sn.label)||{ok:false,error:'нет данных'};
     return {sn,n,problems:nodeProblems(n,sn.units)};
   });
-  if(mobileLayout.matches)nodes.sort((a,b)=>Number(!b.n.ok||b.problems>0)-Number(!a.n.ok||a.problems>0));
+  nodes.sort((a,b)=>Number(!b.n.ok||b.problems>0)-Number(!a.n.ok||a.problems>0));
   nodes.forEach(({sn,n,problems})=>{
     const c=document.createElement('div');
-    c.className='card'+(mobileLayout.matches&&(!n.ok||problems)?' node-problem':'');
+    c.className='card'+((!n.ok||problems)?' node-problem':'');
     let h='<div class="node">'+esc(sn.label);
     if(n.role==='PRIMARY')h+='<span class="pbadge" title="реплика-сет: текущий primary">[P]</span>';
     else if(n.role==='SECONDARY')h+='<span class="sbadge" title="реплика-сет: secondary">[S]</span>';
@@ -2056,15 +2122,20 @@ function render(data){
     c.innerHTML=h;connectServiceMenus(c,sn.label);g.appendChild(c);
   });
   const prim=NODES.find(sn=>{const x=data.nodes.find(y=>y.label===sn.label);return x&&x.role==='PRIMARY';});
-  const ps=document.getElementById('primsum');
-  if(data.nodes.some(x=>'role' in x)){
-    ps.textContent=prim?('Mongo primary: '+prim.label+' [P]'):'Mongo primary: не определён';
-  }
+  applyBoardFilter();
   const summary=document.getElementById('mobile-summary');
   if(data.ts){
+    const failures=nodes.reduce((sum,node)=>sum+node.problems,0);
+    const offline=nodes.filter(({n})=>!n.ok).length;
+    document.getElementById('summary-primary').textContent=prim?prim.label:'Не определён';
+    for(const [id,count] of [['summary-failed',failures],['summary-offline',offline]]){
+      const counter=document.getElementById(id);
+      counter.textContent=count;
+      counter.parentElement.classList.toggle('alert',count>0);
+    }
+    document.getElementById('status-freshness').textContent='Опрос в '+data.ts;
     summary.textContent=(prim?'Primary '+prim.label:'Primary неизвестен')
-      +' · Сбоев: '+nodes.reduce((sum,node)=>sum+node.problems,0)
-      +' · Нет связи: '+nodes.filter(({n})=>!n.ok).length+' · '+data.ts;
+      +' · Сбоев: '+failures+' · Нет связи: '+offline+' · '+data.ts;
     summary.classList.remove('stale');
   }
   updateMobileRun(data);
@@ -2117,6 +2188,7 @@ async function load(){
     const summary=document.getElementById('mobile-summary');
     if(!summary.classList.contains('stale'))summary.textContent='Данные не обновились · '+summary.textContent;
     summary.classList.add('stale');
+    document.getElementById('status-freshness').textContent='Данные не обновились';
     banner('Не удалось получить статус: '+e,'bad');
   }finally{statusLoading=false;}
 }
@@ -2173,9 +2245,7 @@ function setTab(t){
   document.getElementById('tab-load').className='tab'+(t==='load'?' on':'');
   if(t==='tests')fetchRuns();
   if(t==='load'){renderLoad();fetchLs();} else stopLoadPolling();
-  // «Mongo primary: na-22» — про флот, на вкладке стенда он неуместен
-  const ps=document.getElementById('primsum');
-  if(ps)ps.style.display=(t==='load')?'none':'';
+
 }
 
 // ===================== Вкладка «Нагрузка» =====================
@@ -2366,7 +2436,7 @@ function renderLoad(){
     const units = Object.keys(cd.units||{});
     if(units.length||cd.extra?.wt||cd.extra?.io){
       const expanded=expandedLoadHosts.has(cd.label);
-      h+='<button type="button" class="mobile-only load-more" aria-expanded="'+expanded+'">'
+      h+='<button type="button" class="load-more" aria-expanded="'+expanded+'">'
         +(expanded?'Скрыть подробности':'Подробнее')+'</button>'
         +'<div class="load-details'+(expanded?'':' is-collapsed')+'">';
       if(cd.extra?.wt||cd.extra?.io)h+='<div class="lsec">';
