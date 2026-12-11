@@ -1849,8 +1849,7 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
 .mobile-only{display:none}
 .service-status{display:inline}
 .load-details.is-collapsed{display:none}
-.load-more,.svc-more{display:inline-flex;align-items:center}
-.svc .btns,.svc .desktop-status{display:none}
+.load-more{display:inline-flex;align-items:center}
 @media (min-width:601px){
   :root{--bg:#0a1520;--card:#112130;--line:#30485c;--dim:#adc0d2}
   body{max-width:1800px;margin:auto}
@@ -1872,7 +1871,6 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
   #lgrid{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:16px}
   .card{min-width:0}
   .node{font-size:17px;letter-spacing:0;color:var(--tx)}
-  .svc-more{margin-left:4px}
   .mobile-run:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:12px;
     color:#ffd45e;background:#3a2a10;border:1px solid #7a5a1a;border-radius:8px;padding:8px 14px;margin-bottom:16px}
   .test-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
@@ -1896,10 +1894,8 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
   .mobile-summary.stale{color:#ffd45e}
   .mobile-run:not([hidden]){display:flex;align-items:center;gap:8px;justify-content:space-between;
     background:#3a2a10;color:#ffd45e;border:1px solid #7a5a1a;border-radius:10px;padding:6px 10px;margin-bottom:12px}
-  .mobile-run button,.svc-more,.load-more{min-height:44px}
-  .svc .btns,.svc .desktop-status{display:none}
+  .mobile-run button,.load-more,.svc .mini{min-height:44px}
   .svc .nm{min-width:0;overflow-wrap:anywhere}
-  .svc-more{flex:none;padding:4px 12px;font-size:18px}
   .mobile-active{color:#7ee2a8}
   .node-problem{border-color:#7a5a1a}
   .load-details.is-collapsed{display:none}
@@ -1909,11 +1905,10 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
   #pane-tests input{max-width:100%;font-size:16px}
   .lsbox,#lsStatus{white-space:normal}
 }
-#service-actions{background:var(--card);color:var(--tx);border:1px solid #35405e;
-  border-radius:12px;width:min(360px,calc(100% - 24px));padding:16px}
-#service-actions::backdrop{background:#0009}
-#service-actions form{display:grid;gap:8px}
-#service-actions button{min-height:44px}
+@media (max-width:420px){
+  .svc{display:grid;grid-template-columns:auto minmax(0,1fr) auto}
+  .svc .btns{grid-column:2/-1;justify-content:flex-end}
+}
 </style>
 </head>
 <body>
@@ -1933,13 +1928,6 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
   <span id="mobile-run-text"></span><button id="mobile-run-log" type="button">Лог</button>
 </div>
 <div id="banner"></div>
-<dialog id="service-actions" aria-labelledby="service-actions-title">
-  <form method="dialog">
-    <strong id="service-actions-title"></strong>
-    <div id="service-actions-list" style="display:grid;gap:8px"></div>
-    <button value="cancel" autofocus>Закрыть</button>
-  </form>
-</dialog>
 <div id="pane-board">
 <div class="desktop-only">
   <div class="board-summary">
@@ -2044,29 +2032,6 @@ const serviceLabels={active:'Работает',failed:'Ошибка',inactive:'�
 function serviceStatus(st){
   return '<span class="st service-status '+(st==='active'?'mobile-active':'')+'">'+esc(serviceLabels[st]||st)+'</span>';
 }
-function moreActions(unit){
-  return '<button type="button" class="svc-more" aria-label="Действия: '+esc(unit)+'">⋯</button>';
-}
-function connectServiceMenus(card,node){
-  card.querySelectorAll('.svc-more').forEach(trigger=>{
-    trigger.onclick=()=>{
-      const dialog=document.getElementById('service-actions');
-      const list=document.getElementById('service-actions-list');
-      const unit=trigger.closest('.svc').querySelector('.nm').textContent;
-      document.getElementById('service-actions-title').textContent=node+' · '+unit;
-      list.replaceChildren();
-      trigger.closest('.svc').querySelectorAll('.btns button').forEach(source=>{
-        const button=document.createElement('button');
-        button.type='button';
-        button.textContent=source.textContent==='FR'?'Сбросить состояние ошибки':source.title;
-        button.className=source.classList.contains('danger')?'danger':'';
-        button.onclick=()=>{dialog.close();source.click();};
-        list.appendChild(button);
-      });
-      dialog.showModal();
-    };
-  });
-}
 function nodeProblems(node,units){
   return node.ok?units.filter(unit=>dotClass((node.units||{})[unit]||'?')==='bad').length:0;
 }
@@ -2116,10 +2081,10 @@ function render(data){
           +(u==='sbm-agent'&&st==='failed'
             ?'<button class="mini danger" title="failed-reset (systemctl reset-failed): сбросить состояние failed" onclick="act(\'reset-failed\',\''+esc(sn.label)+'\',\''+esc(u)+'\')">FR</button>'
             :'')
-          +'</span>'+moreActions(u)+'</div>';
+          +'</span></div>';
       });
     }
-    c.innerHTML=h;connectServiceMenus(c,sn.label);g.appendChild(c);
+    c.innerHTML=h;g.appendChild(c);
   });
   const prim=NODES.find(sn=>{const x=data.nodes.find(y=>y.label===sn.label);return x&&x.role==='PRIMARY';});
   applyBoardFilter();
@@ -2468,12 +2433,11 @@ function renderLoad(){
           +'<button class="mini" title="Рестарт" onclick="act(\'restart\',\''+esc(cd.label)+'\',\''+esc(u)+'\',1)">RS</button>'
           +'<button class="mini" title="Старт" onclick="act(\'start\',\''+esc(cd.label)+'\',\''+esc(u)+'\',1)">GO</button>'
           +'<button class="mini danger" title="Стоп" onclick="act(\'stop\',\''+esc(cd.label)+'\',\''+esc(u)+'\',1)">SP</button>'
-          +'</span>'+moreActions(u)+'</div>';
+          +'</span></div>';
       });
     }
     if(units.length||cd.extra?.wt||cd.extra?.io)h+='</div>';
     c.innerHTML=h;
-    connectServiceMenus(c,cd.label);
     const toggle=c.querySelector('.load-more');
     if(toggle)toggle.onclick=()=>{
       if(expandedLoadHosts.has(cd.label))expandedLoadHosts.delete(cd.label);
