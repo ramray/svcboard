@@ -1845,6 +1845,36 @@ button.danger:hover{background:#3a2026}
 #lsState.bad{color:#ff9ea3}
 #lsout{display:none;margin:10px 0 0;padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px;font-size:12px;color:#9fb0d0;white-space:pre-wrap;overflow-x:auto;max-height:340px;overflow-y:auto;font-family:ui-monospace,Consolas,monospace}
 footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-items:center}
+.mobile-only{display:none}
+@media (max-width:600px){
+  .top,.tl{gap:8px}
+  .tl,#tabs{width:100%}
+  #tabs button{flex:1;padding:9px 5px;min-height:44px}
+  #tabfail{margin-left:4px;padding:0 4px}
+  .top .primsum{display:none}
+  .mobile-only:not([hidden]){display:block}
+  .mobile-summary{color:var(--dim);margin-bottom:10px;overflow-wrap:anywhere}
+  .mobile-summary.stale{color:#ffd45e}
+  .mobile-run:not([hidden]){display:flex;align-items:center;gap:8px;justify-content:space-between;
+    background:#3a2a10;color:#ffd45e;border:1px solid #7a5a1a;border-radius:10px;padding:6px 10px;margin-bottom:12px}
+  .mobile-run button,.svc-more,.load-more{min-height:44px}
+  .svc .btns,.svc .desktop-status{display:none}
+  .svc .nm{min-width:0;overflow-wrap:anywhere}
+  .svc-more{flex:none;padding:4px 12px;font-size:18px}
+  .mobile-active{color:#7ee2a8}
+  .node-problem{border-color:#7a5a1a}
+  .load-details.is-collapsed{display:none}
+  .load-more{margin-top:8px}
+  #pane-tests > .tbox{padding:10px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+  #pane-tests .drlabel{flex-basis:100%}
+  #pane-tests input{max-width:100%;font-size:16px}
+  .lsbox,#lsStatus{white-space:normal}
+}
+#service-actions{background:var(--card);color:var(--tx);border:1px solid #35405e;
+  border-radius:12px;width:min(360px,calc(100% - 24px));padding:16px}
+#service-actions::backdrop{background:#0009}
+#service-actions form{display:grid;gap:8px}
+#service-actions button{min-height:44px}
 </style>
 </head>
 <body>
@@ -1859,7 +1889,18 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
 </div>
 <span id="primsum" class="primsum"></span>
 </div>
+<div id="mobile-summary" class="mobile-only mobile-summary">Загрузка статуса…</div>
+<div id="mobile-run" class="mobile-only mobile-run" hidden>
+  <span id="mobile-run-text"></span><button id="mobile-run-log" type="button">Лог</button>
+</div>
 <div id="banner"></div>
+<dialog id="service-actions" aria-labelledby="service-actions-title">
+  <form method="dialog">
+    <strong id="service-actions-title"></strong>
+    <div id="service-actions-list" style="display:grid;gap:8px"></div>
+    <button value="cancel" autofocus>Закрыть</button>
+  </form>
+</dialog>
 <div id="pane-board">
 <div class="grid" id="grid"></div>
 <div class="hist">
@@ -1929,24 +1970,79 @@ function dotClass(s){
 }
 function banner(msg,kind){const b=document.getElementById('banner');b.textContent=msg||'';b.className=msg?(kind||''):'';}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+const mobileLayout=matchMedia('(max-width:600px)');
+const expandedLoadHosts=new Set();
+const serviceLabels={active:'Работает',failed:'Ошибка',inactive:'Остановлен',
+  activating:'Запускается',deactivating:'Останавливается',reloading:'Перезагружается',unknown:'Нет данных','?':'Нет данных'};
+function serviceStatus(st){
+  return '<span class="st desktop-status">'+(st==='active'?'':esc(st))+'</span>'
+    +'<span class="st mobile-only '+(st==='active'?'mobile-active':'')+'">'+esc(serviceLabels[st]||st)+'</span>';
+}
+function moreActions(unit){
+  return '<button type="button" class="mobile-only svc-more" aria-label="Действия: '+esc(unit)+'">⋯</button>';
+}
+function connectServiceMenus(card,node){
+  card.querySelectorAll('.svc-more').forEach(trigger=>{
+    trigger.onclick=()=>{
+      const dialog=document.getElementById('service-actions');
+      const list=document.getElementById('service-actions-list');
+      const unit=trigger.closest('.svc').querySelector('.nm').textContent;
+      document.getElementById('service-actions-title').textContent=node+' · '+unit;
+      list.replaceChildren();
+      trigger.closest('.svc').querySelectorAll('.btns button').forEach(source=>{
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=source.textContent==='FR'?'Сбросить состояние ошибки':source.title;
+        button.className=source.classList.contains('danger')?'danger':'';
+        button.onclick=()=>{dialog.close();source.click();};
+        list.appendChild(button);
+      });
+      dialog.showModal();
+    };
+  });
+}
+function nodeProblems(node,units){
+  return node.ok?units.filter(unit=>dotClass((node.units||{})[unit]||'?')==='bad').length:0;
+}
+function updateMobileRun(data){
+  const labels=[['tests','Автотесты dev-02','testsbox'],['dr','DR-сценарий','drbox'],
+    ['e2e','ТК-СКЗ-001','e2ebox'],['rk','ТК-РКВ-007','rkbox']];
+  const active=labels.find(([key])=>data[key]?.state==='running');
+  const row=document.getElementById('mobile-run');
+  row.hidden=!active;
+  if(!active)return;
+  const [key,label,target]=active;
+  const job=data[key];
+  const elapsed=job.started_ts?Math.max(0,Math.floor(Date.now()/1000-job.started_ts)):null;
+  const duration=elapsed===null?'':' · '+Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0');
+  document.getElementById('mobile-run-text').textContent='Стенд тестирования занят · '+label+duration;
+  document.getElementById('mobile-run-log').onclick=()=>{
+    setTab('tests');
+    document.getElementById(target).scrollIntoView({block:'start'});
+  };
+}
 function render(data){
   const g=document.getElementById('grid');g.innerHTML='';
-  NODES.forEach(sn=>{
-    const n=(data.nodes.find(x=>x.label===sn.label))||{label:sn.label,ok:false,error:'нет данных'};
-    const c=document.createElement('div');c.className='card';
+  const nodes=NODES.map(sn=>{
+    const n=data.nodes.find(x=>x.label===sn.label)||{ok:false,error:'нет данных'};
+    return {sn,n,problems:nodeProblems(n,sn.units)};
+  });
+  if(mobileLayout.matches)nodes.sort((a,b)=>Number(!b.n.ok||b.problems>0)-Number(!a.n.ok||a.problems>0));
+  nodes.forEach(({sn,n,problems})=>{
+    const c=document.createElement('div');
+    c.className='card'+(mobileLayout.matches&&(!n.ok||problems)?' node-problem':'');
     let h='<div class="node">'+esc(sn.label);
     if(n.role==='PRIMARY')h+='<span class="pbadge" title="реплика-сет: текущий primary">[P]</span>';
     else if(n.role==='SECONDARY')h+='<span class="sbadge" title="реплика-сет: secondary">[S]</span>';
     else if(n.role)h+='<span class="rbadge" title="реплика-сет: состояние">'+esc(n.role)+'</span>';
     h+='</div>';
     if(!n.ok){
-      h+='<div class="err">'+esc(n.error||'нет данных')+'</div>';
+      h+='<div class="err"><strong class="mobile-only">Нет связи</strong>'+esc(n.error||'нет данных')+'</div>';
     }else{
       sn.units.forEach(u=>{
         const st=(n.units&&n.units[u])||'?';
-        const stTxt=(st==='active')?'':esc(st);
         h+='<div class="svc"><span class="dot '+dotClass(st)+'" title="'+esc(st)+'"></span>'
-          +'<span class="nm" title="'+esc(u)+'">'+esc(u)+'</span><span class="st">'+stTxt+'</span>'
+          +'<span class="nm" title="'+esc(u)+'">'+esc(u)+'</span>'+serviceStatus(st)
           +'<span class="btns">'
           +'<button class="mini" title="Рестарт" onclick="act(\'restart\',\''+esc(sn.label)+'\',\''+esc(u)+'\')">RS</button>'
           +'<button class="mini" title="Старт" onclick="act(\'start\',\''+esc(sn.label)+'\',\''+esc(u)+'\')">GO</button>'
@@ -1954,16 +2050,24 @@ function render(data){
           +(u==='sbm-agent'&&st==='failed'
             ?'<button class="mini danger" title="failed-reset (systemctl reset-failed): сбросить состояние failed" onclick="act(\'reset-failed\',\''+esc(sn.label)+'\',\''+esc(u)+'\')">FR</button>'
             :'')
-          +'</span></div>';
+          +'</span>'+moreActions(u)+'</div>';
       });
     }
-    c.innerHTML=h;g.appendChild(c);
+    c.innerHTML=h;connectServiceMenus(c,sn.label);g.appendChild(c);
   });
   const prim=NODES.find(sn=>{const x=data.nodes.find(y=>y.label===sn.label);return x&&x.role==='PRIMARY';});
   const ps=document.getElementById('primsum');
   if(data.nodes.some(x=>'role' in x)){
     ps.textContent=prim?('Mongo primary: '+prim.label+' [P]'):'Mongo primary: не определён';
   }
+  const summary=document.getElementById('mobile-summary');
+  if(data.ts){
+    summary.textContent=(prim?'Primary '+prim.label:'Primary неизвестен')
+      +' · Сбоев: '+nodes.reduce((sum,node)=>sum+node.problems,0)
+      +' · Нет связи: '+nodes.filter(({n})=>!n.ok).length+' · '+data.ts;
+    summary.classList.remove('stale');
+  }
+  updateMobileRun(data);
   renderTests(data.tests);
   renderDr(data.dr);
   renderE2e(data.e2e);
@@ -1998,21 +2102,29 @@ function render(data){
     prevTestsState=data.tests.state;
   }
 }
+let statusLoading=false;
 async function load(){
+  if(statusLoading)return;
+  statusLoading=true;
   try{
     const r=await fetch('/api/status',{cache:'no-store'});
+    if(!r.ok)throw new Error('HTTP '+r.status);
     const d=await r.json();
     render(d);
     document.getElementById('ts').textContent=(d.ts||'')+' · туннель: '+d.tunnel;
   }catch(e){
     document.getElementById('ts').textContent='нет связи с приложением';
+    const summary=document.getElementById('mobile-summary');
+    if(!summary.classList.contains('stale'))summary.textContent='Данные не обновились · '+summary.textContent;
+    summary.classList.add('stale');
     banner('Не удалось получить статус: '+e,'bad');
-  }
+  }finally{statusLoading=false;}
 }
 const ACTS={
   restart:{v:'Перезапустить',consent:'на остановку и повторный запуск',name:'Рестарт'},
   start:{v:'Запустить',consent:'на запуск',name:'Старт'},
-  stop:{v:'Остановить',consent:'на остановку',name:'Стоп'}
+  stop:{v:'Остановить',consent:'на остановку',name:'Стоп'},
+  'reset-failed':{v:'Сбросить состояние ошибки у',consent:'на сброс состояния ошибки',name:'Сброс ошибки'}
 };
 async function act(action,node,unit,stand){
   const m=ACTS[action];
@@ -2249,14 +2361,23 @@ function renderLoad(){
           + bar(m.pct, m.used_gb.toFixed(1)+' / '+m.size_gb.toFixed(1)+' ГБ ('+m.pct+'%)')
           +'</span></div>';
       });
-      if(cd.extra.wt){
+      h+='</div>';
+    }
+    const units = Object.keys(cd.units||{});
+    if(units.length||cd.extra?.wt||cd.extra?.io){
+      const expanded=expandedLoadHosts.has(cd.label);
+      h+='<button type="button" class="mobile-only load-more" aria-expanded="'+expanded+'">'
+        +(expanded?'Скрыть подробности':'Подробнее')+'</button>'
+        +'<div class="load-details'+(expanded?'':' is-collapsed')+'">';
+      if(cd.extra?.wt||cd.extra?.io)h+='<div class="lsec">';
+      if(cd.extra?.wt){
         h+='<div class="lrow"><span class="llab">кэш монги</span><span class="lwide">'
           + bar(cd.extra.wt.pct,
                 bgb(cd.extra.wt.used)+' / '+bgb(cd.extra.wt.max)
                 +' ('+cd.extra.wt.pct.toFixed(1)+'%)')
           +'</span></div>';
       }
-      if(cd.extra.io){
+      if(cd.extra?.io){
         const io=cd.extra.io;
         h+='<div class="lrow"><span class="llab">диск I/O</span><span class="lwide">'
           + bar(io.util,
@@ -2264,26 +2385,35 @@ function renderLoad(){
                 +(io.rmb+io.wmb).toFixed(1)+' МБ/с · util '+io.util.toFixed(1)+'%')
           +'</span></div>';
       }
-      h+='</div>';
+      if(cd.extra?.wt||cd.extra?.io)h+='</div>';
     }
-    // --- сервисы хоста: те же кнопки RS/GO/SP, что на Доске ---
-    const units = Object.keys(cd.units||{});
     if(units.length){
       h+='<div class="lhead">Сервисы</div>';
       units.forEach(u=>{
         const st=cd.units[u]||'?';
-        const stTxt=(st==='active')?'':esc(st);
         h+='<div class="svc"><span class="dot '+dotClass(st)+'" title="'+esc(st)+'"></span>'
           +'<span class="nm" title="'+esc(u)+'">'+esc(u)+'</span>'
-          +'<span class="st">'+stTxt+'</span>'
+          +serviceStatus(st)
           +'<span class="btns">'
           +'<button class="mini" title="Рестарт" onclick="act(\'restart\',\''+esc(cd.label)+'\',\''+esc(u)+'\',1)">RS</button>'
           +'<button class="mini" title="Старт" onclick="act(\'start\',\''+esc(cd.label)+'\',\''+esc(u)+'\',1)">GO</button>'
           +'<button class="mini danger" title="Стоп" onclick="act(\'stop\',\''+esc(cd.label)+'\',\''+esc(u)+'\',1)">SP</button>'
-          +'</span></div>';
+          +'</span>'+moreActions(u)+'</div>';
       });
     }
-    c.innerHTML=h;g.appendChild(c);
+    if(units.length||cd.extra?.wt||cd.extra?.io)h+='</div>';
+    c.innerHTML=h;
+    connectServiceMenus(c,cd.label);
+    const toggle=c.querySelector('.load-more');
+    if(toggle)toggle.onclick=()=>{
+      if(expandedLoadHosts.has(cd.label))expandedLoadHosts.delete(cd.label);
+      else expandedLoadHosts.add(cd.label);
+      const expanded=expandedLoadHosts.has(cd.label);
+      toggle.setAttribute('aria-expanded',expanded);
+      toggle.textContent=expanded?'Скрыть подробности':'Подробнее';
+      c.querySelector('.load-details').classList.toggle('is-collapsed',!expanded);
+    };
+    g.appendChild(c);
   });
   if(note){
     note.textContent='опрошено '+(M.ts||'')+' · хосты стенда (load-stands), только чтение'
@@ -2529,8 +2659,13 @@ async function unlockRun(dry){
     else{
       o.textContent=d.output;
       s.className=d.rc?'bad':'ok';
-      s.textContent=dry?'найдено (просмотр)':'снято, rc='+d.rc;
-      banner(dry?'Блоки показаны ниже.':'Блоки сняты.','info');
+      if(d.rc!==0){
+        s.textContent='Ошибка, rc='+d.rc;
+        banner(dry?'Не удалось проверить блокировки.':'Не удалось снять блокировки.','bad');
+      }else{
+        s.textContent=dry?'Проверка завершена':'Блоки сняты';
+        banner(dry?'Результат проверки ниже.':'Блоки сняты.',dry?'info':'ok');
+      }
     }
   }catch(e){banner('✗ Ошибка запроса: '+e,'bad');s.textContent='';o.style.display='none';}
   load();
