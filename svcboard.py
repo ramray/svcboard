@@ -78,7 +78,7 @@ if DIRECT:
 else:
     PYTHON = r"C:\Users\User\miniconda3\python.exe"
     SSH_LAB = r"C:\Users\User\Documents\Default Project\ssh-lab"
-RUNNER = os.path.join(SSH_LAB, "run_tests.py")
+RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_tests.py")
 RUNNER_LOG = os.path.join(SSH_LAB, "runbook-log.txt")
 RUNNER_OUT = os.path.join(SSH_LAB, "tests-runner.out")
 TEST_LPORT = 2222          # same convention as the /tests slash command
@@ -133,7 +133,8 @@ RK = {"state": "idle", "mode": None, "started": None, "started_ts": None,
 # Разблокировка БД (ssh-lab\unlock_dbs.py): снятие блоков в
 # visordb_control.maintenance/userLockout и admin.sbmLock. Быстро (~3 с),
 # выполняется синхронно; взаимоисключается с автотестами/DR/E2E/ТК-РКВ-007.
-UNLOCK_TEST = os.path.join(SSH_LAB, "unlock_dbs.py")
+UNLOCK_TEST = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "unlock_dbs.py")
 UNLOCK_TIMEOUT = 120               # сек, скрипт занимает ~3 с
 unlock_ctl = threading.Lock()
 UNLOCK = {"state": "idle"}
