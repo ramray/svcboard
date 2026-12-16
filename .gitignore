@@ -10,3 +10,6 @@ svcboard.log
 # python
 __pycache__/
 *.pyc
+
+# runner runtime log (рядом с run_tests.py)
+runbook-log.txt
