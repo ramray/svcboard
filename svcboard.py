@@ -139,6 +139,16 @@ UNLOCK_TIMEOUT = 120               # сек, скрипт занимает ~3 с
 unlock_ctl = threading.Lock()
 UNLOCK = {"state": "idle"}
 
+# События безопасности (sec_events.py): по одному событию за запуск —
+# триггер через прокси (na-57), ответ из audit.log прокси, тихая уборка
+# артефактов. Выполняется синхронно (~15-30 с), взаимоисключается с
+# автотестами/DR/E2E/ТК-РКВ-007 (lockDBMS/lockDatabase на время блокируют).
+SEC_EVENTS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "sec_events.py")
+SEC_TIMEOUT = 240                  # сек, проверка события ~15-30 с
+sec_ctl = threading.Lock()
+SEC_CACHE = {}
+
 # ================= Нагрузочный стенд (load-stands) =================
 # YCSB живёт на 10.228.147.51 и шлёт в .61:27017 (direct) или
 # .62:27018 (proxy). С ПК хосты стенда достижимы только через ноут lab,
@@ -1491,6 +1501,63 @@ def run_unlock(dry):
         UNLOCK["state"] = "idle"
 
 
+def run_sec(event):
+    """Проверка события безопасности (sec_events.py <key>). Синхронно:
+    триггер + чтение audit.log прокси + тихая уборка (~15-30 с)."""
+    with sec_ctl:
+        if not os.path.exists(SEC_EVENTS):
+            return {"ok": False, "error": "sec_events.py не найден: %s"
+                    % SEC_EVENTS}
+        if not event:
+            return {"ok": False, "error": "не указано событие"}
+        if TESTS["state"] == "running":
+            return {"ok": False, "error": "идут автотесты dev-02"}
+        if DR["state"] == "running":
+            return {"ok": False, "error": "идёт dr_easy (сценарий кластера)"}
+        if E2E["state"] == "running":
+            return {"ok": False, "error": "идёт E2E ТК-СКЗ-001"}
+        if RK["state"] == "running":
+            return {"ok": False, "error": "идёт ТК-РКВ-007"}
+        try:
+            env = dict(os.environ)
+            env["PYTHONIOENCODING"] = "utf-8"
+            r = subprocess.run([PYTHON, SEC_EVENTS, event],
+                               capture_output=True, encoding="utf-8",
+                               errors="replace", env=env, timeout=SEC_TIMEOUT)
+            out = (r.stdout or "").strip()
+            try:
+                res = json.loads(out)
+            except ValueError:
+                return {"ok": False, "error":
+                        "не-JSON вывод sec_events.py rc=%s: %s"
+                        % (r.returncode, (out + (r.stderr or ""))[-500:])}
+            log("События безопасности: %s ok=%s" % (event, res.get("ok")))
+            return res
+        except subprocess.TimeoutExpired:
+            log("События безопасности: %s timeout %ds" % (event, SEC_TIMEOUT))
+            return {"ok": False, "error": "таймаут %d с" % SEC_TIMEOUT}
+        except Exception as e:
+            log("События безопасности FAIL: %r" % e)
+            return {"ok": False, "error": repr(e)}
+
+
+def sec_list():
+    """Каталог событий из sec_events.py --list (кэшируется)."""
+    if "events" in SEC_CACHE:
+        return SEC_CACHE["events"]
+    try:
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        r = subprocess.run([PYTHON, SEC_EVENTS, "--list"], capture_output=True,
+                           encoding="utf-8", errors="replace", env=env,
+                           timeout=60)
+        SEC_CACHE["events"] = json.loads(r.stdout or "[]")
+    except Exception as e:
+        log("seclist FAIL: %r" % e)
+        SEC_CACHE["events"] = []
+    return SEC_CACHE["events"]
+
+
 HISTORY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "history.json")
 hist_lock = threading.Lock()
@@ -1909,6 +1976,19 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
   .svc{display:grid;grid-template-columns:auto minmax(0,1fr) auto}
   .svc .btns{grid-column:2/-1;justify-content:flex-end}
 }
+/* ---- вкладка «События безопасности» ---- */
+.sec-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;padding:4px 0}
+.sec{border:1px solid var(--line,#8883);border-radius:8px;padding:12px}
+.sec-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.sec-h b{font-size:14px}
+.sec-id{font:11px/1.4 monospace;opacity:.6;white-space:nowrap}
+.sec-cat{font-size:12px;opacity:.65;margin:2px 0 8px}
+.sec-note{font-size:12px;color:#c60;margin:4px 0}
+.sec-out{display:none;margin-top:8px;padding:8px;border-radius:6px;
+  background:rgba(127,127,127,.12);font:12px/1.45 ui-monospace,Consolas,monospace;
+  white-space:pre-wrap;word-break:break-word;max-height:360px;overflow:auto}
+.sbtn{cursor:pointer}
+.sbtn[disabled]{cursor:default;opacity:.5}
 </style>
 </head>
 <body>
@@ -1919,6 +1999,7 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
 <button class="tab on" id="tab-board" onclick="setTab('board')">Доска</button>
 <button class="tab" id="tab-tests" onclick="setTab('tests')">Тесты<span id="tabfail"></span></button>
 <button class="tab" id="tab-load" onclick="setTab('load')">Нагрузка</button>
+<button class="tab" id="tab-sec" onclick="setTab('sec')">События безопасности</button>
 </nav>
 </div>
 <span id="status-freshness" class="desktop-only">Загрузка статуса…</span>
@@ -2000,6 +2081,12 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
 </div>
 <div class="grid" id="lgrid"></div>
 <div class="lnote" id="lnote">откройте вкладку — метрики опросятся автоматически</div>
+</div>
+<div id="pane-sec" style="display:none">
+<h2 class="desktop-only pane-heading">События безопасности</h2>
+<div class="lnote">Каждая секция — строго одно событие: команда выполняется через прокси (na-57),
+ответ берётся из audit.log прокси, созданные артефакты подчищаются автоматически.</div>
+<div class="sec-grid" id="sec-grid"></div>
 </div>
 <footer><span id="ts">загрузка…</span><button onclick="load()">Обновить</button><span id="lan">__LAN__</span></footer>
 <script>
@@ -2205,11 +2292,14 @@ function setTab(t){
   document.getElementById('pane-board').style.display=(t==='board')?'':'none';
   document.getElementById('pane-tests').style.display=(t==='tests')?'':'none';
   document.getElementById('pane-load').style.display=(t==='load')?'':'none';
+  document.getElementById('pane-sec').style.display=(t==='sec')?'':'none';
   document.getElementById('tab-board').className='tab'+(t==='board'?' on':'');
   document.getElementById('tab-tests').className='tab'+(t==='tests'?' on':'');
   document.getElementById('tab-load').className='tab'+(t==='load'?' on':'');
+  document.getElementById('tab-sec').className='tab'+(t==='sec'?' on':'');
   if(t==='tests')fetchRuns();
   if(t==='load'){renderLoad();fetchLs();} else stopLoadPolling();
+  if(t==='sec')renderSec();
 
 }
 
@@ -2704,6 +2794,57 @@ async function unlockRun(dry){
   }catch(e){banner('✗ Ошибка запроса: '+e,'bad');s.textContent='';o.style.display='none';}
   load();
 }
+// ===================== Вкладка «События безопасности» =====================
+// Секции строго по одному событию: кнопка запускает sec_events.py <key>,
+// показываются выполненная команда, ответ команды и запись аудита из
+// audit.log прокси; артефакты подчищаются самим скриптом (тихо).
+let SECLIST=null;
+async function renderSec(){
+  const g=document.getElementById('sec-grid');
+  if(!SECLIST){
+    g.textContent='загрузка каталога событий…';
+    try{
+      const r=await fetch('/api/seclist');
+      SECLIST=(await r.json()).events||[];
+    }catch(e){g.textContent='✗ каталог событий не загрузился: '+e;return;}
+  }
+  if(g.dataset.built)return;
+  g.innerHTML=SECLIST.map(e=>(
+    '<div class="sec" id="sec-'+e.key+'">'+
+    '<div class="sec-h"><b>'+esc(e.name)+'</b><span class="sec-id">id '+e.id+'</span></div>'+
+    '<div class="sec-cat">'+esc(e.cat||'')+(e.imp?' · '+esc(e.imp):'')+'</div>'+
+    (e.note?'<div class="sec-note">⚠ '+esc(e.note)+'</div>':'')+
+    (e.trigger
+      ?'<button class="sbtn" id="secbtn-'+e.key+'" onclick="runSec(\''+e.key+'\')">▶ Запустить</button>'
+      :'<button class="sbtn" disabled>без автоматического триггера</button>')+
+    '<div class="sec-out" id="seco-'+e.key+'"></div></div>')).join('');
+  g.dataset.built='1';
+}
+async function runSec(k){
+  const o=document.getElementById('seco-'+k),b=document.getElementById('secbtn-'+k);
+  o.style.display='block';o.textContent='выполняется…';
+  if(b){b.disabled=true;b.textContent='выполняется…';}
+  try{
+    const r=await fetch('/api/sec',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({event:k})});
+    const d=await r.json();
+    let t='Команда:\n'+(d.cmd||'')+'\n';
+    if(d.out!==undefined)t+='\nОтвет команды:\n'+d.out+'\n';
+    if(d.audit&&d.audit.length){
+      t+='\nОтвет аудита (audit.log прокси, записей: '+d.audit.length+'):\n';
+      d.audit.forEach(a=>{t+=JSON.stringify(a,null,2)+'\n';});
+    }else if(d.cmd){
+      t+='\nОтвет аудита: запись не найдена\n';
+    }
+    if(d.cleanup!==undefined)t+='\nУборка (тихая): '+(d.cleanup.trim()?d.cleanup:'выполнено, артефакты убраны')+'\n';
+    if(d.error)t+='\n✗ '+d.error;
+    o.textContent=t;
+    if(d.ok)banner('Событие «'+(d.name||k)+'» проверено.','ok');
+    else if(d.cmd)banner('Событие «'+(d.name||k)+'»: '+(d.error||''),'bad');
+    else banner('✗ '+(d.error||''),'bad');
+  }catch(e){o.textContent='✗ Ошибка запроса: '+e;}
+  if(b){b.disabled=false;b.textContent='▶ Запустить';}
+}
 render({nodes:NODES.map(n=>({label:n.label,ok:true,
   units:Object.fromEntries(n.units.map(u=>[u,'?']))}))});
 load();
@@ -2807,6 +2948,9 @@ class Handler(BaseHTTPRequestHandler):
             with tests_hist_lock:
                 blob = json.dumps({"runs": TESTS_HIST}, ensure_ascii=False)
             self._send(200, "application/json", blob)
+        elif self.path == "/api/seclist":
+            self._send(200, "application/json",
+                       json.dumps({"events": sec_list()}, ensure_ascii=False))
         else:
             self._send(404, "text/plain", "not found")
 
@@ -2818,7 +2962,7 @@ class Handler(BaseHTTPRequestHandler):
             _deny(self)
             return
         if self.path not in ("/api/svc", "/api/tests", "/api/dr", "/api/ls",
-                             "/api/e2e", "/api/rk", "/api/unlock"):
+                             "/api/e2e", "/api/rk", "/api/unlock", "/api/sec"):
             self._send(404, "text/plain", "not found")
             return
         try:
@@ -2835,6 +2979,8 @@ class Handler(BaseHTTPRequestHandler):
                 res = start_rk(req.get("mode", ""), req.get("backup", ""))
             elif self.path == "/api/unlock":
                 res = run_unlock(bool(req.get("dry")))
+            elif self.path == "/api/sec":
+                res = run_sec(req.get("event", ""))
             elif self.path == "/api/ls":
                 act = req.get("action", "")
                 if act == "stop":
