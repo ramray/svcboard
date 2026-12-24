@@ -2831,10 +2831,11 @@ async function runSec(k){
     let t='Команда:\n'+(d.cmd||'')+'\n';
     if(d.out!==undefined)t+='\nОтвет команды:\n'+d.out+'\n';
     if(d.audit&&d.audit.length){
-      t+='\nОтвет аудита (audit.log прокси, записей: '+d.audit.length+'):\n';
+      const srcLbl=d.src==='journal'?'Ответ (журнал beholder, ноды)':'Ответ аудита (audit.log прокси)';
+      t+='\n'+srcLbl+', записей: '+d.audit.length+':\n';
       d.audit.forEach(a=>{t+=JSON.stringify(a,null,2)+'\n';});
     }else if(d.cmd){
-      t+='\nОтвет аудита: запись не найдена\n';
+      t+='\nОтвет ('+(d.src==='journal'?'журнал beholder':'audit.log прокси')+'): событие не найдено\n';
     }
     if(d.cleanup!==undefined)t+='\nУборка (тихая): '+(d.cleanup.trim()?d.cleanup:'выполнено, артефакты убраны')+'\n';
     if(d.error)t+='\n✗ '+d.error;
