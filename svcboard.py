@@ -1989,6 +1989,12 @@ footer{margin-top:16px;color:#5c6580;font-size:12px;display:flex;gap:14px;align-
   white-space:pre-wrap;word-break:break-word;max-height:360px;overflow:auto}
 .sbtn{cursor:pointer}
 .sbtn[disabled]{cursor:default;opacity:.5}
+.sbtn-clear{opacity:.7}
+.sbtn-clear:hover{opacity:1}
+.copybtn{border:1px solid var(--line,#8883);background:none;color:inherit;
+  border-radius:6px;cursor:pointer;padding:3px 7px;opacity:.55;margin-top:6px;
+  display:inline-flex;align-items:center}
+.copybtn:hover{opacity:1}
 </style>
 </head>
 <body>
@@ -2798,6 +2804,9 @@ async function unlockRun(dry){
 // Секции строго по одному событию: кнопка запускает sec_events.py <key>,
 // показываются выполненная команда, ответ команды и запись аудита из
 // audit.log прокси; артефакты подчищаются самим скриптом (тихо).
+const COPY_SVG='<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">'+
+  '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/>'+
+  '<rect x="2.5" y="2.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
 let SECLIST=null;
 async function renderSec(){
   const g=document.getElementById('sec-grid');
@@ -2815,10 +2824,30 @@ async function renderSec(){
     '<div class="sec-cat">'+esc(e.cat||'')+(e.imp?' · '+esc(e.imp):'')+'</div>'+
     (e.note?'<div class="sec-note">⚠ '+esc(e.note)+'</div>':'')+
     (e.trigger
-      ?'<button class="sbtn" id="secbtn-'+e.key+'" onclick="runSec(\''+e.key+'\')">▶ Запустить</button>'
+      ?'<button class="sbtn" id="secbtn-'+e.key+'" onclick="runSec(\''+e.key+'\')">▶ Запустить</button> '+
+       '<button class="sbtn sbtn-clear" onclick="clearSec(\''+e.key+'\')">✕ Очистить</button>'
       :'<button class="sbtn" disabled>без автоматического триггера</button>')+
-    '<div class="sec-out" id="seco-'+e.key+'"></div></div>')).join('');
+    '<div class="sec-out" id="seco-'+e.key+'"></div>'+
+    '<button class="copybtn" id="seccopy-'+e.key+'" title="Копировать вывод" '+
+    'onclick="copySec(\''+e.key+'\')" style="display:none">'+COPY_SVG+'</button></div>')).join('');
   g.dataset.built='1';
+}
+function clearSec(k){
+  const o=document.getElementById('seco-'+k);
+  if(o){o.textContent='';o.style.display='none';}
+  const c=document.getElementById('seccopy-'+k);
+  if(c)c.style.display='none';
+}
+async function copySec(k){
+  const o=document.getElementById('seco-'+k);
+  if(!o||!o.textContent)return;
+  const t=o.textContent;
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText)await navigator.clipboard.writeText(t);
+    else{const ta=document.createElement('textarea');ta.value=t;
+      document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();}
+    banner('Вывод скопирован.','ok');
+  }catch(e){banner('✗ Копирование не удалось: '+e,'bad');}
 }
 async function runSec(k){
   const o=document.getElementById('seco-'+k),b=document.getElementById('secbtn-'+k);
@@ -2840,10 +2869,16 @@ async function runSec(k){
     if(d.cleanup!==undefined)t+='\nУборка (тихая): '+(d.cleanup.trim()?d.cleanup:'выполнено, артефакты убраны')+'\n';
     if(d.error)t+='\n✗ '+d.error;
     o.textContent=t;
+    const cp=document.getElementById('seccopy-'+k);
+    if(cp)cp.style.display='';
     if(d.ok)banner('Событие «'+(d.name||k)+'» проверено.','ok');
     else if(d.cmd)banner('Событие «'+(d.name||k)+'»: '+(d.error||''),'bad');
     else banner('✗ '+(d.error||''),'bad');
-  }catch(e){o.textContent='✗ Ошибка запроса: '+e;}
+  }catch(e){
+    o.textContent='✗ Ошибка запроса: '+e;
+    const cp=document.getElementById('seccopy-'+k);
+    if(cp)cp.style.display='';
+  }
   if(b){b.disabled=false;b.textContent='▶ Запустить';}
 }
 render({nodes:NODES.map(n=>({label:n.label,ok:true,
